@@ -4,6 +4,7 @@ import sys
 import time
 import questionary
 import json
+from pathlib import Path
 
 from tqdm import tqdm
 
@@ -15,7 +16,8 @@ from reformulate_cq import (
 )
 from cq_extraction import (
     get_llm_instance, save_llm_insatance, run_cq_extraction, cq_to_txt,
-    clean_llm_output, configure_prompt, update_config, config, get_gemini_key, get_notion_client, get_notion_db_id,
+    clean_llm_output, configure_prompt, update_config, config, get_gemini_key, get_openai_key,
+    get_notion_client, get_notion_db_id,
     remove_local_ids_from_reformulations
 )
 from generation_utils import get_generation_number
@@ -28,8 +30,11 @@ from utils import (
     get_key, update_key, getSchemas, 
     load_history_from_file, save_history_to_file,
     parse_two, show_customhelp, show_services,
-    store_hash_text_combinations, select_files_with_dialog, get_source_from_arr, get_info_from_first_iter
+    store_hash_text_combinations, select_files_with_dialog, get_source_from_arr, get_info_from_first_iter,
+    load_source_paths
 )
+from agent_ontology_export import export_agent_cqs
+import prompts
 from cq_measures import run_simple_similarity_analysis
 from cq_linkage import link_reformulations, get_page_id_by_title, src_cq_uuid, find_original_cq_from_hash
 
@@ -55,18 +60,24 @@ Usage:
 
 """
 
-def main():
+def build_parser():
     parser = argparse.ArgumentParser(description="Extract and store CQs using LLMs and Notion.")
 
     parser.add_argument('--model', type=str, default="models/gemini-2.5-flash", help='Model name\n (Options: models/gemini-2.5-flash, models/gemini-2.5-pro, models/gemini-1.5-flash-latest, models/openai-gpt-4)')
-    parser.add_argument('--temperature', type=float, default=0.8, help='LLM temperature\n (Options: 0.0 to 1.0) (Default: 0.8)')
-    parser.add_argument('--role', type=str, default="SYSTEM_ROLE_A", help='Role for the LLM\n (Options: SYSTEM_ROLE_A, SYSTEM_ROLE_B, SYSTEM_ROLE_C)')
-    parser.add_argument('--instruction', type=str, default="CQ_INSTRUCTION_A", help='Instruction for the LLM\n (Options: CQ_INSTRUCTION_A, CQ_INSTRUCTION_B, CQ_INSTRUCTION_C')
-    parser.add_argument('--example', type=str, default="CQ_EXAMPLE_A", help='Give examples of CQs for the LLM\n (Options: CQ_EXAMPLE_A, CQ_EXAMPLE_B, CQ_EXAMPLE_C, CQ_ACCEPTED_CQS)')
+    parser.add_argument('--temperature', type=float, default=None, help='LLM temperature (standard default: 0.8; Agent Ontology default: 0.2)')
+    parser.add_argument('--role', type=str, default=None, help='Role for the LLM (Options: SYSTEM_ROLE_A, SYSTEM_ROLE_B, SYSTEM_ROLE_C)')
+    parser.add_argument('--instruction', type=str, default=None, help='Instruction for the LLM (Options: CQ_INSTRUCTION_A, CQ_INSTRUCTION_B, CQ_INSTRUCTION_C)')
+    parser.add_argument('--example', type=str, default=None, help='Give examples of CQs for the LLM (Options: CQ_EXAMPLE_A, CQ_EXAMPLE_B, CQ_EXAMPLE_C, CQ_ACCEPTED_CQS)')
     parser.add_argument('--generation', type=str, default=None, help='Generation label (auto if not set manually)')
     parser.add_argument('--update_key', type=str, default=None, help='Update the API key in api_config.yml (input: <service>,<new key value>)')
 
     parser.add_argument('--nosim', action='store_true', help='Skip similarity analysis (no Hugging Face authentication required)')
+    parser.add_argument('--agent-ontology', action='store_true', help='Extract CQs as requirements for an ontology orienting a future AI agent')
+    parser.add_argument('--sources', nargs='+', metavar='PATH', help='One or more source files or directories; directories are searched recursively')
+    scope = parser.add_mutually_exclusive_group()
+    scope.add_argument('--agent-scope', help="Optional description narrowing the future agent's role")
+    scope.add_argument('--agent-scope-file', metavar='PATH', help='Optional UTF-8 text/Markdown file containing the agent scope')
+    parser.add_argument('--similarity', action='store_true', help="Enable IDEA2's similarity filtering in Agent Ontology mode")
     parser.add_argument('--imports', action='store_true', help='Select files to copy using a text-based interface')
     parser.add_argument('--reformulate_from_first_set', action='store_true', help='Reformulate CQs when you already have some data stored. Start from iteration 2 without prior context.')
     parser.add_argument('--save', action='store_true', help='Save CQs to file (jsonld format)')
@@ -81,7 +92,61 @@ def main():
     parser.add_argument('--show_services', action='store_true', help='Show the available services in api_config.yml')
     parser.add_argument('--archive', action='store_true', help='Archive all pages in the Notion database (use with caution, as this action is irreversible)')
     parser.add_argument('--calculate_agreement', action='store_true', help='Calculate inter-rater agreement metrics (Cohen\'s Kappa and Krippendorff\'s Alpha)')
-    args = parser.parse_args()
+    return parser
+
+
+def resolve_agent_scope(args):
+    if args.agent_scope:
+        return args.agent_scope
+    if args.agent_scope_file:
+        try:
+            return Path(args.agent_scope_file).read_text(encoding="utf-8")
+        except (OSError, UnicodeError) as exc:
+            raise ValueError(f"Unable to read agent scope file: {exc}") from exc
+    return prompts.DEFAULT_AGENT_SCOPE
+
+
+def apply_prompt_profile(args):
+    """Resolve profile defaults while preserving explicit component overrides."""
+    if args.agent_ontology:
+        return {
+            "temperature": 0.2 if args.temperature is None else args.temperature,
+            "role": args.role or "SYSTEM_ROLE_AGENT_ONTOLOGY",
+            "definition": "CQ_DEFINITION_AGENT_ONTOLOGY",
+            "instruction": args.instruction or "CQ_INSTRUCTION_AGENT_ONTOLOGY",
+            "example": args.example or "CQ_EXAMPLE_AGENT_ONTOLOGY",
+            "scope": resolve_agent_scope(args),
+        }
+    return {
+        "temperature": 0.8 if args.temperature is None else args.temperature,
+        "role": args.role or "SYSTEM_ROLE_A",
+        "definition": "CQ_DEFINITION_A",
+        "instruction": args.instruction or "CQ_INSTRUCTION_A",
+        "example": args.example or "CQ_EXAMPLE_A",
+        "scope": "",
+    }
+
+
+def get_model_api_key(modelname):
+    """Load only the API key required by the selected model provider."""
+    return get_gemini_key() if "gemini" in modelname.lower() else get_openai_key()
+
+
+def get_agent_history_path(modelname):
+    """Keep Agent Ontology history separate by model provider."""
+    provider = "gemini" if "gemini" in modelname.lower() else "gpt"
+    return f"agent_ontology_{provider}_history.json"
+
+
+def main(argv=None):
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    profile = apply_prompt_profile(args)
+
+    if args.sources and not args.agent_ontology:
+        parser.error("--sources is currently supported with --agent-ontology.")
+    if args.agent_ontology and not args.sources and not (args.find_accepted or args.find_rejected):
+        parser.error("--agent-ontology requires --sources for extraction and reformulation.")
 
     if args.show_services:
         show_services()
@@ -95,7 +160,7 @@ def main():
         print("Error: --reformulate_from_first_set and --reformulate cannot be used together.")
         sys.exit(1)
 
-    if len(sys.argv) == 1:
+    if argv is None and len(sys.argv) == 1:
         print("No arguments provided. Use --help or --usage_help for usage information.")
         sys.exit(1)
 
@@ -111,6 +176,9 @@ def main():
     if args.find_accepted:
         accepted_cqs = pull_accepted()
         store_pulled(accepted_cqs, typeof="accepted")
+        if args.agent_ontology:
+            output = export_agent_cqs(accepted_cqs, os.path.join("assets", "cqs", "accepted_cqs.agent.yaml"))
+            print(f"Saved accepted Agent Ontology CQs to {output}")
         sys.exit(0)
 
     if args.archive:
@@ -150,7 +218,8 @@ def main():
     """Check Hugging Face authentication before starting the main workflow
     This prevents wasting LLM tokens if the process will crash later due to HF auth issues
     Skip check if user explicitly disabled similarity analysis with --nosim """
-    if not args.find_rejected and not args.nosim:
+    similarity_enabled = (not args.agent_ontology or args.similarity) and not (args.nosim or args.nosimilarity)
+    if not args.find_rejected and similarity_enabled:
         from utils import check_huggingface_auth
         check_huggingface_auth()
 
@@ -165,13 +234,20 @@ def main():
     modelname = args.model if args.model else config["gemini_model"]
     print(f"Using model: {modelname}")
 
-    combined, _, filename = getSchemas() if not args.reformulate else get_info_from_first_iter()
+    if args.sources:
+        try:
+            combined, _, filename = load_source_paths(args.sources)
+        except ValueError as exc:
+            parser.error(str(exc))
+    else:
+        combined, _, filename = getSchemas() if not args.reformulate else get_info_from_first_iter()
     # For reformulation, filename is full path - use basename
-    if args.reformulate:
+    if args.reformulate and not args.sources:
         _, filename, _ = get_info_from_first_iter()  # Get basename instead of full path
         filename = [filename] if isinstance(filename, str) else filename  # Ensure filename is a list
 
-    history = load_history_from_file(modelname)
+    history_path = get_agent_history_path(modelname) if args.agent_ontology else None
+    history = load_history_from_file(modelname, filepath=history_path)
     
     # Warn if there's existing history but not reformulating
     if history and not args.reformulate and not args.reformulate_from_first_set:
@@ -203,10 +279,11 @@ def main():
     if not args.reformulate_from_first_set:
         update_config(
             gemini_model=args.model if args.model else config["gemini_model"],
-            temperature=args.temperature if args.temperature else config["temperature"],
-            role=args.role if args.role else config["role"],
-            out_instruction=args.instruction if args.instruction else config["out_instruction"],
-            out_examples=args.example if args.example else config["out_examples"],
+            temperature=profile["temperature"],
+            role=profile["role"],
+            out_definition=profile["definition"],
+            out_instruction=profile["instruction"],
+            out_examples=profile["example"],
             limit="" if args.nolimit else config["limit"]
         )
         role = config["role"]() if callable(config["role"]) else config["role"]
@@ -218,7 +295,7 @@ def main():
 
         model = get_llm_instance(
             modelname,
-            api_key=get_gemini_key(),
+            api_key=get_model_api_key(modelname),
             role=role,
             temperature=temperature
         )
@@ -255,6 +332,7 @@ def main():
             role,
             out_definition,
             out_examples,
+            f"Target-agent scope:\n{profile['scope']}" if args.agent_ontology else "",
             out_instruction,
             config['limit'],
             combined_schemas if not schema_in_history_first else ''
@@ -268,16 +346,18 @@ def main():
         else:
             cqs = run_cq_extraction(model, prompt=prompt)
 
-        cleaned_cqs = clean_llm_output(cqs) if cqs else print("No CQs extracted, as no rejected CQs were found. Please run with --find_rejected to find rejected CQs first, then run with --reformulate to reformulate them.")
+        if not cqs:
+            raise RuntimeError("The LLM returned no competency questions.")
+        cleaned_cqs = clean_llm_output(cqs)
         
         for q in cleaned_cqs:
             history.append({"role": "assistant", "content": q})
             store_hash_text_combinations(q)
 
-        save_history_to_file(history, modelname)
+        save_history_to_file(history, modelname, filepath=history_path)
 
     if args.reformulate:
-        update_config(out_instruction="CQ_INSTRUCTION_REFORMULATE", 
+        update_config(out_instruction=("CQ_INSTRUCTION_REFORMULATE_AGENT_ONTOLOGY" if args.agent_ontology else "CQ_INSTRUCTION_REFORMULATE"),
                       out_definition="get_cq_evaluation_definition", 
                       out_examples="CQ_ACCEPTED")
 
@@ -312,6 +392,7 @@ def main():
         formattedprompt = "\n".join([
             out_definition,
             out_examples,
+            f"Target-agent scope:\n{profile['scope']}" if args.agent_ontology else "",
             out_instruction,
             "\n\nIMPORTANT: Ignore any previous instructions about including ID numbers. From this point forward, do NOT include any ID numbers, prefixes like \"(ID 42):\", or any other identifier in your reformulated competency questions. Only provide the reformulated question text itself."
         ])
@@ -330,7 +411,9 @@ def main():
         else:
             raise ValueError("No history found. There must be evidence of history to reformulate from.")
         
-        cleaned_cqs = clean_llm_output(cqs) if cqs else None
+        if not cqs:
+            raise RuntimeError("The LLM returned no reformulated competency questions.")
+        cleaned_cqs = clean_llm_output(cqs)
         for q in cleaned_cqs:
             history.append({"role": "assistant", "content": q})
             store_hash_text_combinations(q)
@@ -361,7 +444,7 @@ def main():
 
         model = get_llm_instance(
             modelname,
-            api_key=get_gemini_key(),
+            api_key=get_model_api_key(modelname),
             role=role,
             temperature=temperature
         )
@@ -433,16 +516,22 @@ def main():
             history.append({"role": "assistant", "content": q})
 
             store_hash_text_combinations(q)
-    save_history_to_file(history, modelname)
+    save_history_to_file(history, modelname, filepath=history_path)
     print(formattedprompt) if args.show_prompt else None
 
     if not args.reformulate:
         
-        cleaned_cqs = run_simple_similarity_analysis(
-            cleaned_cqs) if not args.nosim else cleaned_cqs
+        cleaned_cqs = run_simple_similarity_analysis(cleaned_cqs) if similarity_enabled else cleaned_cqs
+
+    if args.agent_ontology:
+        outdir = os.path.join(os.getcwd(), "assets", "cqs")
+        generation_yaml = export_agent_cqs(cleaned_cqs, os.path.join(outdir, f"{generation}.agent.yaml"))
+        latest_yaml = export_agent_cqs(cleaned_cqs, os.path.join(outdir, "agent_cqs.yaml"))
+        print(f"Saved {len(cleaned_cqs)} candidate Agent Ontology CQs to {generation_yaml}")
+        print(f"Latest Agent Ontology CQ output: {latest_yaml}")
 
     ## -- Save to file if requested
-    if args.save and not args.reformulate_from_first_set:
+    if (args.save or (args.agent_ontology and args.notion)) and not args.reformulate_from_first_set:
         outdir = os.path.join(os.getcwd(), "assets", "cqs")
         jsonld_path = os.path.join(outdir, f"{generation}.jsonld") if not args.reformulate else os.path.join(outdir, f"{generation}_reformulated.jsonld")
         naincludedcqs = cleaned_cqs.copy()

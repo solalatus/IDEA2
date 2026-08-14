@@ -15,7 +15,6 @@ import questionary
 import glob
 import pandas as pd
 import shutil
-from huggingface_hub import HfFolder
 import tkinter as tk
 from tkinter import filedialog
 
@@ -279,6 +278,47 @@ def getSchemas():
     
     return final_schema, selected_files, file_names
 
+
+SUPPORTED_SOURCE_EXTENSIONS = (".md", ".txt", ".xml", ".xsd")
+
+
+def load_source_paths(paths):
+    """Load supported files from explicit files/directories without copying them."""
+    discovered = []
+    for supplied in paths:
+        path = Path(supplied).expanduser()
+        if not path.exists():
+            raise ValueError(f"Source path does not exist: {supplied}")
+        candidates = sorted(path.rglob("*")) if path.is_dir() else [path]
+        for candidate in candidates:
+            if not candidate.is_file():
+                continue
+            if candidate.suffix.lower() not in SUPPORTED_SOURCE_EXTENSIONS:
+                print(f"Skipping unsupported source: {candidate}", file=sys.stderr)
+                print(
+                    "Supported source types: .md, .txt, .xml, .xsd",
+                    file=sys.stderr,
+                )
+                continue
+            discovered.append(candidate.resolve())
+
+    # A path may have been supplied both directly and through a directory.
+    discovered = sorted(dict.fromkeys(discovered), key=lambda item: str(item))
+    contents = []
+    names = []
+    for path in discovered:
+        try:
+            contents.append(path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeError) as exc:
+            print(f"Skipping unreadable source: {path} ({exc})", file=sys.stderr)
+            continue
+        names.append(str(path))
+
+    if not contents:
+        supported = ", ".join(SUPPORTED_SOURCE_EXTENSIONS)
+        raise ValueError(f"No supported source files found (supported: {supported}).")
+    return "\n\n".join(contents), names, names
+
 def check_huggingface_auth():
     """
     Check if the user is authenticated with Hugging Face.
@@ -294,7 +334,9 @@ def check_huggingface_auth():
         SystemExit: If the user is not authenticated, exits with an error message.
     """
 
-    token = HfFolder.get_token()
+    from huggingface_hub import get_token
+
+    token = get_token()
     
     if token is None:
         print("\nERROR: Not logged into Hugging Face")
@@ -428,7 +470,7 @@ def get_source_from_arr(arr) -> str:
     result = os.path.splitext(first_file)[0]
     return result if result else "unknown"
 
-def load_history_from_file(model) -> list:
+def load_history_from_file(model, filepath=None) -> list:
     """
     Load the history of interactions with the Gemini model from a file.
 
@@ -440,7 +482,7 @@ def load_history_from_file(model) -> list:
     
     """
 
-    filepath = check_model(model)
+    filepath = filepath or check_model(model)
     
     if not os.path.exists(filepath):
         logging.info(f"History file {filepath} does not exist. Returning empty history.")
@@ -458,7 +500,7 @@ def load_history_from_file(model) -> list:
     logging.info(f"History loaded from {filepath}")
     return history
 
-def save_history_to_file(history, model):
+def save_history_to_file(history, model, filepath=None):
     """
     Save the history of interactions with the Gemini model to a file.
 
@@ -471,7 +513,7 @@ def save_history_to_file(history, model):
     
     """
 
-    filepath = check_model(model)
+    filepath = filepath or check_model(model)
     
     with open(filepath, 'w', encoding="utf-8") as f:
         json.dump(history, f, indent=2)
@@ -522,6 +564,10 @@ def show_customhelp():
     os.system("CLS")
     steps = [
         "This is the help for IDEA2",
+        "QUICK AGENT ONTOLOGY MODE (recommended for source-driven candidate CQs):\n"
+        "python idea2/runner.py --agent-ontology --sources <file-or-folder> [more paths]\n"
+        "This automatically writes assets/cqs/agent_cqs.yaml. Optional: --agent-scope TEXT or "
+        "--agent-scope-file PATH; --similarity enables Hugging Face filtering; --notion enables review.\n",
         "All arguments are optional, and the script will use default values if not provided.",
         "(Remember to use --save if you want anything to be saved locally)\n",
         "--find_rejected and --reformulate can be used together with --notion",

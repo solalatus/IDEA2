@@ -21,7 +21,10 @@ def get_generation_number() -> str:
         int: The maximum generation number found.
     """
     max_gen = 0
-    pattern = re.compile(r"g(\d+)(?:_cqs)?(?:_reformulated)?(?:\.txt|\.json)?$")
+    pattern = re.compile(
+        r"^g(\d+)(?:_cqs)?(?:_reformulated)?"
+        r"(?:\.txt|\.json|\.jsonld|\.agent\.yaml)?$"
+    )
 
     for fname in os.listdir(os.path.join(os.getcwd(), "assets", "cqs")):
         matchname = pattern.search(fname)
