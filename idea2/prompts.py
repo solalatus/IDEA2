@@ -16,6 +16,32 @@ SYSTEM_ROLE_B = OENG_ROLE + "You will focus on ontology creation."
 
 SYSTEM_ROLE_C = OENG_ROLE + "You will focus on ontology testing."
 
+SYSTEM_ROLE_AGENT_ONTOLOGY = """
+You are a requirements engineer supporting the development of an ontology
+that will orient a future AI agent operating in a domain.
+
+Your task is to identify the domain knowledge, relationships, constraints,
+decision information, actions, evidence and verification knowledge that the
+future agent needs in order to perform its role correctly.
+
+You are extracting requirements for the Agent Ontology, not designing the
+ontology itself.
+"""
+
+DEFAULT_AGENT_SCOPE = """
+The target is a future AI agent operating in the domain described by the
+supplied sources.
+
+Extract requirements for the knowledge and orientation the agent needs to
+understand, decide, explain, verify and act correctly.
+
+Focus especially on decisions, required information, relationships, rules,
+constraints, actions, preconditions, exceptions, evidence, verification and
+human escalation.
+
+Avoid descriptive domain trivia that is irrelevant to operating in the domain.
+"""
+
 # *****************************************************************************
 # COMPETENCY QUESTIONS DEFINITION AND EXAMPLES
 #  - CQ_EXAMPLE_A: CQ examples from the Music Meta ontology
@@ -32,6 +58,25 @@ natural language and are used to test the ontology's ability to provide answers
 to specific queries. Competency questions are an important part of the ontology
 development process as they help to ensure that the ontology is fit for purpose
 and meets the needs of its users.
+"""
+
+CQ_DEFINITION_AGENT_ONTOLOGY = """
+A competency question (CQ) defines knowledge or domain orientation that a
+future AI agent must have in order to operate correctly in its domain.
+
+The Agent Ontology is not an instance database and is not expected to contain
+the runtime answer itself. It should orient the agent about the relevant
+concepts, relationships, decision-bearing information, rules, permitted or
+required actions, evidence, exceptions and verification procedures needed to
+address the question.
+
+A good competency question therefore tests whether the ontology gives the
+future agent sufficient domain orientation to understand, decide, explain,
+verify, or act.
+
+Each CQ should express one meaningful requirement, be grounded in the supplied
+source material, and remain at the conceptual rather than one-off instance
+level.
 """
 
 ## -- Lazy loading
@@ -88,6 +133,21 @@ When was a musical piece performed?
 Which music artists took part to a musical performance?
 Which is the recording process that recorded a musical performance?
 Which is the recording produced by a recording process?
+"""
+
+CQ_EXAMPLE_AGENT_ONTOLOGY = """
+Examples of Agent Ontology competency questions include:
+
+- Which information determines whether a request must be escalated?
+- Which policy constrains an escalation decision?
+- What information is required before an action may be approved?
+- Which actions are permitted when mandatory information is missing?
+- What evidence must support a decision?
+- How can the agent verify that a process has been correctly completed?
+- When must a human supervisor be consulted?
+- Which process must be repeated when an underlying input changes?
+- Which conditions determine which procedure should be selected?
+- Which exceptions override the normal workflow?
 """
 
 CQ_EXAMPLE_B = """
@@ -205,6 +265,32 @@ For each competency question, make sure it expresses a requirement that is suppo
 Do not repeat any competency questions that have already been generated in previous responses or are present in the chat history.
 """
 
+CQ_INSTRUCTION_AGENT_ONTOLOGY = """
+Using the supplied source material and target-agent scope, extract competency
+questions for the Agent Ontology.
+
+Generate only questions relevant to what the target agent needs to understand,
+decide, explain, verify, or act upon.
+
+Prefer questions that reveal requirements concerning:
+- information needed for decisions;
+- relationships needed to navigate the domain;
+- constraints, policies and mandatory rules;
+- conditions for selecting or performing actions;
+- required inputs and outputs;
+- exceptions and escalation conditions;
+- evidence or sources needed to justify conclusions;
+- criteria for verifying completion or correctness;
+- situations requiring human involvement.
+
+Do not generate descriptive domain trivia merely because it appears in the
+source material. Do not invent requirements unsupported by the supplied
+sources. Keep each CQ atomic: one CQ should express one requirement. Generalise
+one-off examples, named records, people, products or cases to the underlying
+conceptual requirement where appropriate. Do not repeat competency questions
+already generated in the conversation history.
+"""
+
 CQ_INSTRUCTION_B = """
 Given the schema definition below, extract all the competency questions that
 can be answered as if the corresponding ontology was already implemented.
@@ -224,6 +310,23 @@ You will now receive the set of rejected CQs with their votes, (negative) score,
 Your task is to reformulate these CQs by using the feedback from the validators and the schema definitions you were originally given. 
 Do not mark a reformulated competency question as "Reformulated" or "Reformulated CQ", only provide the reformulated competency question. 
 Only reformulate the rejected competency questions, do not extract new competency questions.
+"""
+
+CQ_INSTRUCTION_REFORMULATE_AGENT_ONTOLOGY = """
+You will receive rejected competency questions together with their scores,
+votes and validator comments. Reformulate only the rejected competency
+questions.
+
+Preserve the Agent Ontology purpose: each reformulated CQ must represent
+knowledge or domain orientation materially relevant to what the target AI
+agent needs to understand, decide, explain, verify, or act upon. Use validator
+feedback and the original source material.
+
+If a CQ was rejected because it is descriptive domain trivia or outside the
+target agent's responsibility, reformulate it only if the source supports a
+genuinely agent-relevant underlying requirement. Keep reformulated CQs atomic,
+conceptual, source-grounded and within the target agent's scope. Do not create
+unrelated new competency questions.
 """
 
 ## -- Injection into iteration 2 with no prior extraction or knowledge.

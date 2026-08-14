@@ -38,13 +38,17 @@ def _ensure_config():
         NOTION_DATABASE_ID = get_key("notiondb")
 
 def get_gemini_key():
-    """Get the Gemini API key, initializing config if needed."""
-    _ensure_config()
+    """Get only the Gemini key; quick extraction must not require Notion."""
+    global geminikey
+    if geminikey is None:
+        geminikey = get_key("gemini")
     return geminikey
 
 def get_openai_key():
-    """Get the OpenAI API key, initializing config if needed."""
-    _ensure_config()
+    """Get only the OpenAI key."""
+    global openai_key
+    if openai_key is None:
+        openai_key = get_key("openai")
     return openai_key
 
 def get_notion_db_id():

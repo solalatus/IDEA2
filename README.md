@@ -9,6 +9,20 @@ Expert-in-the-loop requirement elicitation and analysis for ontology engineering
 
 IDEA2 is a framework which defines workflows for enriching Ontology Engineering by leveraging state-of-the-art Large Language Models (LLMs) such as `Gemini`, and advancements in the fields of Knowledge Engineering and Ontology Engineering. It provides a system through which a team of engineers and domain experts can utilise LLMs to inform the creation and refinement of Ontologies through Competency Question (CQ) extraction and iterative refinement, which is semi-automated with an **expert(s)-in-the-loop** approach. 
 
+## Agent Ontology CQ extraction
+
+This fork includes a lightweight application profile for extracting source-grounded candidate CQs that orient a future AI agent. The recommended workflow requires only an LLM API key and one or more source files or folders; Notion and Hugging Face are optional.
+
+```bash
+python idea2/runner.py \
+  --agent-ontology \
+  --sources ./domain_docs/
+```
+
+The command automatically writes `assets/cqs/agent_cqs.yaml`. See the **[Agent Ontology CQ extraction HOWTO](docs/AGENT_ONTOLOGY_CQ_HOWTO.md)** for source-selection guidance, optional agent scope, advanced review, and the downstream handoff.
+
+Agent Ontology CLI additions are `--agent-ontology`, `--sources PATH [PATH ...]`, `--agent-scope TEXT`, `--agent-scope-file PATH`, and the optional `--similarity`. Existing `--model`, `--temperature`, prompt overrides, `--save`, and `--notion` continue to work; run `python idea2/runner.py --help` for details.
+
 With this framework, the user can select a specific model, hyperparameters and prompt configurations to extract CQs from a range of source documents, and in turn populate a Notion page with the results alongisde the associated provenance to allow for domain experts to validate these CQs, which fine-tunes the LLM's generations as iterations progress, in turn making the whole process more and more streamlined. A set of validated and correct CQs (with respect to the source schemas) are then yielded at the end of iterative refinement, which can be used to engineer the ontology and ensure it captures the domain requirements (e.g SPARQL queries).
 
 # Overview
